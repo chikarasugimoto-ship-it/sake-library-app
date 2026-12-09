@@ -74,18 +74,22 @@ export async function afterSakeChanges(recs: (ChangeRecord | null)[]): Promise<v
   try {
     const list = recs.filter((r): r is ChangeRecord => !!r);
     if (!list.length) return;
-    const found = await changeFindings(list);
-    const n = found.filter(Boolean).length;
+    const aiQueue: number[] = [];
+    const found = await changeFindings(list, aiQueue);
+    const n = found.filter((f) => !!f && URGENT_KINDS.has(f.kind)).length; // LINE に入る分だけ数える
     await notifyNew(found, `chg:${list.map((r) => r.id).join(",")}`.slice(0, 190), n > 1 ? `⚠️ 売切の見張り：${n}件` : undefined);
     await markWatchRan();
+    await runAiQueue(aiQueue);
   } catch {
     /* 見張りの失敗で、操作は止めない */
   }
 }
 
-async function changeFindings(list: ChangeRecord[]): Promise<(Finding | null)[]> {
+/** aiQueue: 内容の AI チェックをするお酒（LINE を送ってから調べる。AI を待って LINE が遅れないように） */
+async function changeFindings(list: ChangeRecord[], aiQueue: number[] = []): Promise<(Finding | null)[]> {
     const found: (Finding | null)[] = [];
-    for (const rec of list) {
+    // 1 本ずつ try（1 本の失敗で、同じ操作のほかのお酒の知らせを止めない）
+    for (const rec of list) try {
       const s = await loadSake(rec.sakeId);
       if (!s) continue;
       const name = sakeName(s);
@@ -170,10 +174,19 @@ async function changeFindings(list: ChangeRecord[]): Promise<(Finding | null)[]>
         // まちがえた売切を戻した（同じ瓶）＝瓶は終わっていない → 「速く出ています」も取り消す
         if (rec.source === "km_undo" || rec.source === "watch_restore") await autoResolve({ sakeId: s.id, kind: "too_fast" });
         // まだ内容を調べていないお酒が、売切から戻った → 内容のチェック（AI。見張りの設定しだい）
-        if (!(await hasBeenChecked(s.id))) await maybeRunCheck(s.id, "restock");
+        if (!(await hasBeenChecked(s.id))) aiQueue.push(s.id);
       }
+    } catch {
+      /* 1 本の失敗で、ほかのお酒の分は止めない */
     }
     return found;
+}
+
+/** LINE を送ったあとで、内容の AI チェック（見張りの設定が「自動」のときだけ。maybeRunCheck が見る） */
+async function runAiQueue(ids: number[]): Promise<void> {
+  for (const id of ids) {
+    try { await maybeRunCheck(id, "restock"); } catch { /* */ }
+  }
 }
 
 /** この時刻までの 5 分に、売切になったお酒（同じお酒は 1 回。前だけを見る＝0 分・4.9 分・9.8 分を「5 分以内に 3 本」にしない） */
@@ -217,7 +230,8 @@ export async function afterOrderAll(recs: (ChangeRecord | null)[], items: { sake
   try {
     const list = recs.filter((r): r is ChangeRecord => !!r);
     let found: (Finding | null)[] = [];
-    try { if (list.length) found = await changeFindings(list); } catch { /* 片方の失敗で、もう片方は止めない */ }
+    const aiQueue: number[] = []; // お客様の注文からは AI を呼ばない（ここに入っても使わない）
+    try { if (list.length) found = await changeFindings(list, aiQueue); } catch { /* 片方の失敗で、もう片方は止めない */ }
     try { if (items.length) found = found.concat(await orderFindings(items, via)); } catch { /* */ }
     if (!list.length && !items.length) return;
     const n = found.filter((f) => !!f && URGENT_KINDS.has(f.kind)).length;
