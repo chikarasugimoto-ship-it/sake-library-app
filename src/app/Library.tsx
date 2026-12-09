@@ -7,6 +7,7 @@ import { QuickAdd } from "./QuickAdd";
 import { Recommend } from "./Recommend";
 import { SakeSheet } from "./SakeSheet";
 import { T } from "@/components/T";
+import { GlassPrice } from "@/components/GlassPrice";
 import { LangToggle } from "@/components/LangToggle";
 import { Mascot } from "@/components/Mascot";
 
@@ -186,6 +187,7 @@ export function Library({ sakes, today, recommendIds }: { sakes: Sake[]; today: 
       )}
 
       <footer className="mt-10 px-6 text-center text-[10px] text-ink-soft">
+        <p className="mb-2"><T ja="表示は税込・円" en="Prices in yen, tax included" /></p>
         <p className="leading-relaxed">
           <T ja="20歳未満の飲酒は法律で禁止されています。お酒は適量を、楽しく。" en="Underage drinking is prohibited by law. Please drink responsibly." />
         </p>
@@ -246,11 +248,7 @@ function MiniCard({ sake: s, tag, priority = false, onOpen }: { sake: Sake; tag:
             en={[s.en?.brewery || s.brewery, s.en?.prefecture || s.prefecture].filter(Boolean).join(" · ")}
           />
         </p>
-        {s.price != null && (
-          <p className="mt-1 text-[11px] font-bold text-ink">
-            ¥{s.price.toLocaleString()} <span className="font-normal text-ink-soft">/ <T ja={`グラス(${s.volume || "90ml"})`} en={`glass (${s.volume || "90ml"})`} /></span>
-          </p>
-        )}
+        {s.price != null && <GlassPrice price={s.price} volume={s.volume} compact className="mt-1" />}
       </div>
     </div>
   );
@@ -305,11 +303,7 @@ function SakeCard({ sake: s, index, onOpen }: { sake: Sake; index: number; onOpe
             </span>
           ))}
         </div>
-        {s.price != null && (
-          <p className={`mt-1.5 text-[11px] font-bold ${s.isPremium ? "text-gilt" : "text-ink"}`}>
-            ¥{s.price.toLocaleString()} <span className="font-normal text-ink-soft">/ <T ja={`グラス(${s.volume || "90ml"})`} en={`glass (${s.volume || "90ml"})`} /></span>
-          </p>
-        )}
+        {s.price != null && <GlassPrice price={s.price} volume={s.volume} className="mt-1.5" />}
         <div className="mt-2.5 flex items-center justify-center gap-1 rounded-full border border-moss/40 bg-[#eef3ef] py-1.5 text-[11px] font-bold text-moss-deep">
           <T ja="味わいを見る" en="Taste & details" /> ›
         </div>

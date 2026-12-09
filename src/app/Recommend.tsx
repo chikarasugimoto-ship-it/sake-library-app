@@ -212,7 +212,7 @@ export function Recommend({ open: openProp, onOpenChange, onDetail }: { open?: b
                       </p>
                       {r.price != null && (
                         <span className="shrink-0 text-xs font-bold text-moss">
-                          ¥{r.price.toLocaleString()}
+                          {r.price.toLocaleString()}
                           {r.volume ? <span className="font-normal text-ink-soft"> / {r.volume}</span> : null}
                         </span>
                       )}

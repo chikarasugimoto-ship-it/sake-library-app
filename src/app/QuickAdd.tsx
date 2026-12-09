@@ -30,7 +30,7 @@ export function QuickAdd({ sake, kanOk = false, className = "" }: { sake: CartSa
       <button
         onClick={openPicker}
         aria-label={`${sake.brand}のサイズを選んで注文に追加`}
-        className={`${className} relative z-20 flex h-9 items-center justify-center rounded-full bg-moss text-white shadow-md transition-transform active:scale-90 ${qty > 0 ? "px-2.5" : "w-9"}`}
+        className={`${className.includes("absolute") ? className : `${className} relative`} z-20 flex h-9 items-center justify-center rounded-full bg-moss text-white shadow-md transition-transform active:scale-90 ${qty > 0 ? "px-2.5" : "w-9"}`}
         style={{ boxShadow: "0 2px 8px rgba(0,0,0,.25), 0 0 0 2px rgba(202,168,106,.35)" }}
       >
         {qty > 0 ? (
