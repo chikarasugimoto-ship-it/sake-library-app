@@ -266,8 +266,13 @@ const report = (fields, claims = []) => ({
   check("記録: KM の一覧（だれ＝KM）", (await q("SELECT COUNT(*) AS n FROM sake_changes WHERE sake_id = 15 AND source = 'km_list' AND who = 'KM'"))[0].n === 1);
 
   // ---- ③ ----
+  // 瓶の始まりが記録されていない（見張りを入れる前からの瓶）＝数えない（納品日から数えると前の瓶まで足して、まちがって出る）
+  await MO(9011, [{ sakeId: 13, quantity: 1 }]);
+  await sleep(2500);
+  check("③: 瓶の始まりが無いお酒には「押し忘れかも」を出さない", (await q("SELECT COUNT(*) AS n FROM sake_watch WHERE kind = 'over_bottle' AND sake_id = 13"))[0].n === 0);
+  await q2({ sql: "UPDATE sakes SET bottle_started_ms = ? WHERE id = 13", args: [Date.now() - 2 * 86400000] });
   await MO(9002, [{ sakeId: 13, quantity: 1 }]);
-  check("③: 瓶の量より多く出ているのに販売中（720ml で 9 杯）", await until(async () => (await q("SELECT COUNT(*) AS n FROM sake_watch WHERE kind = 'over_bottle' AND sake_id = 13"))[0].n === 1));
+  check("③: 瓶の量より多く出ているのに販売中（720ml で 10 杯）", await until(async () => (await q("SELECT COUNT(*) AS n FROM sake_watch WHERE kind = 'over_bottle' AND sake_id = 13"))[0].n === 1));
   const fO = (await q("SELECT id FROM sake_watch WHERE kind = 'over_bottle' AND sake_id = 13"))[0];
   const nb = await W({ action: "newbottle", findingId: fO.id });
   check("2本目を開けた: 瓶の始まりを今にする（売切にはしない）", nb.status === 200 && (await q("SELECT status FROM sakes WHERE id = 13"))[0].status === "available" && (await q("SELECT bottle_started_ms FROM sakes WHERE id = 13"))[0].bottle_started_ms > Date.now() - 60000);

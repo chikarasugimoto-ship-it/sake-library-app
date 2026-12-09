@@ -624,9 +624,24 @@ function normalizeBbox(b: unknown): { x: number; y: number; w: number; h: number
 // ===== 蔵元・都道府県を調べてから入れる（2026-12-09 オーナー指示「日本酒の見張り」）=====
 // 登録の AI（ラベル読み取り）のあとで、Web で蔵元の公式サイト・酒販店を調べて、蔵元と都道府県（蔵の所在地）を確かめる。
 // 確かめられたら入れる。確かでなければ空にして「要確認」にする（登録画面は、空のままでも登録できる。見張りが知らせる）。
-export type BreweryCheck = { brewery: string; prefecture: string; sure: boolean; note: string };
+// failed = 調べられなかった（時間切れ・返事が読めない）。そのときは、ラベルで読んだ値を消さずに「要確認」にする
+export type BreweryCheck = { brewery: string; prefecture: string; sure: boolean; note: string; failed?: boolean };
+
+/** 文の最後にある JSON（{…}）を取り出す。前の文に { が混ざっていても読めるよう、後ろの { から順に試す */
+function lastJsonObject(text: string): Record<string, unknown> | null {
+  const end = text.lastIndexOf("}");
+  if (end < 0) return null;
+  for (let i = text.lastIndexOf("{", end); i >= 0; i = text.lastIndexOf("{", i - 1)) {
+    try {
+      const v = JSON.parse(text.slice(i, end + 1));
+      if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+    } catch { /* もっと前の { から */ }
+    if (i === 0) break;
+  }
+  return null;
+}
 export async function verifyBreweryPref(info: { brand: string; subName?: string; brewery?: string; prefecture?: string }): Promise<BreweryCheck> {
-  const none: BreweryCheck = { brewery: "", prefecture: "", sure: false, note: "" };
+  const none: BreweryCheck = { brewery: "", prefecture: "", sure: false, note: "", failed: true };
   if (!aiAvailable() || !info.brand?.trim()) return none;
   const client = new Anthropic();
   const SYS = `あなたは日本酒の表示を確かめる係です。指定の日本酒の「蔵元（造っている蔵の正式な名前）」と「都道府県（蔵の所在地）」を、Web検索で蔵元の公式サイト・酒販店のサイトから確かめます。
@@ -648,11 +663,10 @@ export async function verifyBreweryPref(info: { brand: string; subName?: string;
       { timeout: 45_000, maxRetries: 0 }
     );
     const text = res.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("").trim();
-    const m = text.match(/\{[\s\S]*\}\s*$/);
-    const j = m ? (JSON.parse(m[0]) as Partial<BreweryCheck>) : null;
-    if (!j) return none;
+    const j = lastJsonObject(text) as Partial<BreweryCheck> | null;
+    if (!j || !("sure" in j)) return none;
     return { brewery: String(j.brewery || "").trim().slice(0, 60), prefecture: String(j.prefecture || "").trim().slice(0, 10), sure: !!j.sure, note: String(j.note || "").slice(0, 120) };
   } catch {
-    return none; // 調べられなかった＝確かでない（空にして要確認）
+    return none; // 調べられなかった（ラベルの値のまま「要確認」）
   }
 }

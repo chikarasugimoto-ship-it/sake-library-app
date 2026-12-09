@@ -13,7 +13,8 @@ import { inLineHours, jstDayStart, watchLink } from "./watch-store";
 //   ・すぐ送るのは 10:00〜23:30。それ以外の時間の分は、翌朝 10:00 に 1 通にまとめる（held）
 //   ・1 日 10 通まで。超えた分は 22:30 の日報に入れる（brief）
 //   ・送れなかったら failed。在庫ボードに「LINEが送れていません」と出し、日報でもう一度送る
-//  状態: sent（送れた）／held（朝にまとめる）／brief（日報に入れる）／failed（送れなかった）／done（朝・日報で送り直した）
+//  状態: sent（送れた＝1 日 10 通に数える）／held（朝にまとめる）／brief（日報に入れる）／failed（送れなかった）
+//        merged（朝のまとめ 1 通に入った。数えない＝朝のまとめの行が 1 通と数える）／briefed（日報で送った。数えない）／done（もう済んだので送らない）
 // ============================================================================
 
 export const LINE_DAILY_MAX = 10;
@@ -37,7 +38,7 @@ export function composeLine(msgs: LineMsg[], groupHead?: string): string {
 /** きょう（日本時間）送れた数 */
 async function sentToday(now: number): Promise<number> {
   try {
-    const r = await get<{ n: number }>("SELECT COUNT(*) AS n FROM watch_line WHERE state IN ('sent','done') AND sent_ms >= ?", [jstDayStart(now)]);
+    const r = await get<{ n: number }>("SELECT COUNT(*) AS n FROM watch_line WHERE state = 'sent' AND sent_ms >= ?", [jstDayStart(now)]);
     return Number(r?.n ?? 0);
   } catch {
     return LINE_DAILY_MAX; // 数えられない＝送らない（日報に回す）
@@ -91,6 +92,8 @@ async function stillOpen<T extends { id: number; fkeys?: string }>(rows: T[]): P
 
 /** 朝 10:00: 夜のあいだにためた分（held）を 1 通にまとめて送る */
 export async function flushMorning(now = Date.now()): Promise<{ count: number; state: string }> {
+  // 夜中に「今すぐ見張りを回す」を押しても、夜中には送らない（10:00〜23:30 だけ）
+  if (!inLineHours(now)) return { count: 0, state: "later" };
   try {
     const rows = await stillOpen(await all<{ id: number; text: string; fkeys: string }>("SELECT id, text, COALESCE(fkeys,'[]') AS fkeys FROM watch_line WHERE state = 'held' ORDER BY id LIMIT 50"));
     if (!rows.length) return { count: 0, state: "none" };
@@ -105,7 +108,7 @@ export async function flushMorning(now = Date.now()): Promise<{ count: number; s
       `確認する → ${watchLink()}`,
     ]);
     const ok = await send(text);
-    await run(`UPDATE watch_line SET state = ?, sent_ms = ?, tries = tries + 1 WHERE id IN (${rows.map(() => "?").join(",")})`, [ok ? "done" : "failed", ok ? now : null, ...rows.map((r) => r.id)]);
+    await run(`UPDATE watch_line SET state = ?, sent_ms = ?, tries = tries + 1 WHERE id IN (${rows.map(() => "?").join(",")})`, [ok ? "merged" : "failed", ok ? now : null, ...rows.map((r) => r.id)]);
     // 朝のまとめも 1 通と数える
     if (ok) await run("INSERT INTO watch_line (key, text, state, created_ms, sent_ms, tries) VALUES (?, ?, 'sent', ?, ?, 1) ON CONFLICT(key) DO NOTHING", [`morning:${jstDayStart(now)}`, text, now, now]);
     return { count: rows.length, state: ok ? "sent" : "failed" };
@@ -126,7 +129,7 @@ export async function lineForBrief(): Promise<{ ids: number[]; heads: string[] }
 export async function markBriefed(ids: number[], now = Date.now()): Promise<void> {
   if (!ids.length) return;
   try {
-    await run(`UPDATE watch_line SET state = 'done', sent_ms = ? WHERE id IN (${ids.map(() => "?").join(",")}) AND state IN ('brief','failed')`, [now, ...ids]);
+    await run(`UPDATE watch_line SET state = 'briefed', sent_ms = ? WHERE id IN (${ids.map(() => "?").join(",")}) AND state IN ('brief','failed')`, [now, ...ids]);
   } catch {
     /* 黙る */
   }

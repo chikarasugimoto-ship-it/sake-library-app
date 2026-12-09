@@ -93,7 +93,19 @@ export async function cupsSinceMany(starts: Map<number, number | null>): Promise
   const out = new Map<number, number>();
   for (const id of starts.keys()) out.set(id, 0);
   if (!starts.size) return out;
-  const logs = await orderLogs();
+  // 全部のお酒に瓶の始まりがあれば、いちばん古い始まりより後の注文だけを読む（注文のたびに全部の記録を読まない）
+  const vals = [...starts.values()];
+  let logs: OrderLog[];
+  if (vals.every((v) => v != null)) {
+    const min = Math.min(...(vals as number[]));
+    // parseTs の逆（DB の時刻の文字列を、parseTs と同じ決まりで作る）。下で ts < since をもう一度見るので、ここは読み取りを減らすだけ
+    const d = new Date(min - 86_400_000); // さらに 1 日の余裕（時刻の決まりがずれていても、取りこぼさない）
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    const since = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+    logs = await all<OrderLog>("SELECT payload, created_at FROM audit_logs WHERE action = 'order.placed' AND created_at >= ? ORDER BY id DESC LIMIT 20000", [since]);
+  } else {
+    logs = await orderLogs();
+  }
   for (const l of logs) {
     const ts = parseTs(l.created_at);
     eachItem(l, (id, qty) => {

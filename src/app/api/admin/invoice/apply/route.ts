@@ -5,7 +5,7 @@ import { isAdmin } from "@/lib/auth";
 import { toSake } from "@/lib/types";
 import { createSakeProduct, smaregiConfigured } from "@/lib/smaregi";
 import { snapSake, logSakeChange, startBottle, staffName, type ChangeRecord } from "@/lib/sake-log";
-import { afterSakeChange, afterContentChange } from "@/lib/sake-watch";
+import { afterSakeChanges, afterContentChange } from "@/lib/sake-watch";
 
 export const maxDuration = 300; // 新しく登録したお酒の内容チェック（見張り）を、返事のあとで動かすことがある
 
@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
   }
   await audit("invoice.apply", { created, updated, ids: items.map((x) => x.sakeId).filter(Boolean), createdIds });
   after(async () => {
-    for (const r of recs) await afterSakeChange(r);
+    await afterSakeChanges(recs); // 納品 1 回で、LINE は 1 通
     for (const id of createdIds) await afterContentChange(id, "create");
   });
   revalidatePath("/");

@@ -316,9 +316,11 @@ export default function NewSake() {
             <Field label="補足" value={draft.sub_name} onChange={(v) => set({ sub_name: v })} placeholder="例: 山田錦 無濾過生原酒" />
             <Field label="酒蔵 ＊" value={draft.brewery} onChange={(v) => set({ brewery: v })} placeholder="例: 木屋正酒造（必須）" />
             <Field label="都道府県 ＊" value={draft.prefecture} onChange={(v) => set({ prefecture: v })} placeholder="例: 三重県（必須）" />
-            {needsCheck.length > 0 && (!draft.brewery.trim() || !draft.prefecture.trim()) && (
+            {needsCheck.length > 0 && (
               <p className="rounded-xl bg-amber-50 px-3 py-2 text-[12px] font-bold leading-relaxed text-amber-900 ring-1 ring-amber-200">
-                要確認：AI が蔵元・都道府県を確かめられませんでした。分かれば入れてください。空のままでも登録できます（あとで見張りが知らせます）。
+                {!draft.brewery.trim() || !draft.prefecture.trim()
+                  ? "要確認：AI が蔵元・都道府県を確かめられませんでした。分かれば入れてください。空のままでも登録できます（あとで見張りが知らせます）。"
+                  : "要確認：AI が Web で確かめられませんでした。蔵元・都道府県がラベルと合っているか、見てください（県は蔵のある所です）。"}
               </p>
             )}
             <Field label="特定名称 ＊" value={draft.grade} onChange={(v) => set({ grade: v })} placeholder="例: 純米吟醸（必須）" />

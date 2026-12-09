@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { all, get, run, audit } from "@/lib/db";
 import { isAdmin } from "@/lib/auth";
 import { logSakeChange, staffName, type SakeSnap, type ChangeRecord } from "@/lib/sake-log";
-import { afterSakeChange } from "@/lib/sake-watch";
+import { afterSakeChanges } from "@/lib/sake-watch";
 
 // 自動売切の全解除（2026-07-24 オーナー指示・在庫ボードの一括ボタンから実行）。
 //  背景: 残数を管理している銘柄が注文の積み重ねで残数0→営業中に無言で売切化し、
@@ -36,7 +36,7 @@ export async function POST() {
     const snap: SakeSnap = { id: Number(b.id), status: String(b.status), stock: b.stock_count == null ? null : Number(b.stock_count), archived: Number(b.archived) ? 1 : 0 };
     recs.push(await logSakeChange(snap, snap.id, { source: "bulk_release", who, atMs }));
   }
-  after(async () => { for (const r of recs) await afterSakeChange(r); });
+  after(() => afterSakeChanges(recs)); // 一括解除 1 回で、LINE は 1 通
   await audit("sake.disableAutoSoldout", { cleared: managed?.n ?? 0, restored: sold?.n ?? 0 });
   revalidatePath("/");
   return NextResponse.json({ ok: true, cleared: managed?.n ?? 0, restored: sold?.n ?? 0 });

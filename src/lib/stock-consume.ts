@@ -3,7 +3,7 @@ import { after } from "next/server";
 import { run } from "./db";
 import { recordSoldoutEvent } from "./notify";
 import { snapSake, logSakeChange, type ChangeRecord } from "./sake-log";
-import { afterSakeChange, afterOrder } from "./sake-watch";
+import { afterOrderAll } from "./sake-watch";
 
 // ============================================================================
 // 注文→残数の自動減算と自動売切（残数を「意図して」管理している銘柄のみ）。
@@ -63,8 +63,7 @@ export async function consumeSakeStock(
   try {
     const items = ordered.map((o) => ({ sakeId: o.sakeId, cups: Math.max(0, Math.floor(Number(o.cups) || 0)) })).filter((o) => o.sakeId && o.cups > 0);
     after(async () => {
-      for (const r of recs) await afterSakeChange(r);
-      await afterOrder(items, via);
+      await afterOrderAll(recs, items, via); // 1 回の注文で何本あっても、LINE は 1 通
     });
   } catch {
     /* リクエストの外（テストなど）で呼ばれた＝見張りは飛ばす */

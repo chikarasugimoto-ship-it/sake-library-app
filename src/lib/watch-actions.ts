@@ -73,14 +73,17 @@ export async function fixFinding(id: number, who: string, confirm: boolean): Pro
   const seen = String(f.detail.current ?? "");
   // AI の「米」「季節」などの current は表示用の文（（記載なし））なので、列の値と比べるのは実際の列の項目だけ
   if (now !== seen) return { ok: false, status: 409, error: `内容が変わっています（今：${now || "空"}）。画面を開き直してください` };
-  // 銘柄・特定名称は、スマレジのメニュー名の照合に使っている（brand + grade）
-  if ((col === "brand" || col === "grade") && !s.smaregi_product_id) {
+  // 銘柄・特定名称は、スマレジのメニュー名の照合に使っている（brand + grade）。
+  // 商品番号でつながっていても、ウェイターのメニューにその番号がまだ無いときは名前で合わせるので、名前が変わるときは必ず聞く
+  if (col === "brand" || col === "grade") {
     const before = waiterMenuName({ brand: s.brand, grade: s.grade });
     const after = waiterMenuName({ brand: col === "brand" ? proposed : s.brand, grade: col === "grade" ? proposed : s.grade });
     if (before !== after && !confirm) {
       return {
         ok: false, status: 409, needConfirm: true,
-        error: `このお酒はスマレジの商品番号でつながっていません。直すと、注文の名前が「${before}」→「${after}」になり、スマレジのメニュー名と合わなくなります（注文は「日本酒」の共通メニューで通ります）。スマレジのメニュー名も同じに直すなら、もう一度「直す」を押してください`,
+        error: s.smaregi_product_id
+          ? `直すと、注文の名前が「${before}」→「${after}」になります。スマレジの商品番号でつながっているので、ふつうは注文に困りません。ただ、ウェイターのメニューにこの番号がまだ無いときは名前で合わせるので、合わなくなります（そのときも注文は「日本酒」の共通メニューで通ります）。よければ、もう一度「直す」を押してください`
+          : `このお酒はスマレジの商品番号でつながっていません。直すと、注文の名前が「${before}」→「${after}」になり、スマレジのメニュー名と合わなくなります（注文は「日本酒」の共通メニューで通ります）。スマレジのメニュー名も同じに直すなら、もう一度「直す」を押してください`,
       };
     }
   }

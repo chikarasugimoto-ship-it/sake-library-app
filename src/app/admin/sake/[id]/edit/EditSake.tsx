@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { type Sake, photoUrl, isFreshSensitive, missingInfo, bottleCups } from "@/lib/types";
 import { resizeForAI, buildDisplayPhoto, type Bbox } from "@/lib/photo";
+import { WatchNotice } from "../../../watch/WatchNotice";
 
 const CHART_AXES: { key: "sweet" | "acid" | "aroma" | "sharp"; label: string }[] = [
   { key: "sweet", label: "甘み" },
@@ -201,7 +202,9 @@ export function EditSake({ sake, cups }: { sake: Sake; cups?: { total: number; d
 
   return (
     <main className="mx-auto max-w-lg pb-16">
-      <header className="px-6 pt-12 pb-2">
+      {/* 日本酒の見張り: このお酒の要確認（あれば）。直すのは確認画面のボタン */}
+      <WatchNotice sakeId={sake.id} />
+      <header className="px-6 pt-8 pb-2">
         <Link href="/admin" className="text-xs text-ink-soft">
           ‹ 在庫ボードへ戻る
         </Link>

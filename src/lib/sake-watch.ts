@@ -69,10 +69,21 @@ export async function afterSakeChange(rec: ChangeRecord | null): Promise<void> {
   await afterSakeChanges(rec ? [rec] : []);
 }
 
+/** 1 回の操作（1 つのリクエスト）で変わった分をまとめて調べ、すぐ知らせるものは 1 通にまとめる */
 export async function afterSakeChanges(recs: (ChangeRecord | null)[]): Promise<void> {
   try {
     const list = recs.filter((r): r is ChangeRecord => !!r);
     if (!list.length) return;
+    const found = await changeFindings(list);
+    const n = found.filter(Boolean).length;
+    await notifyNew(found, `chg:${list.map((r) => r.id).join(",")}`.slice(0, 190), n > 1 ? `⚠️ 売切の見張り：${n}件` : undefined);
+    await markWatchRan();
+  } catch {
+    /* 見張りの失敗で、操作は止めない */
+  }
+}
+
+async function changeFindings(list: ChangeRecord[]): Promise<(Finding | null)[]> {
     const found: (Finding | null)[] = [];
     for (const rec of list) {
       const s = await loadSake(rec.sakeId);
@@ -162,19 +173,15 @@ export async function afterSakeChanges(recs: (ChangeRecord | null)[]): Promise<v
         if (!(await hasBeenChecked(s.id))) await maybeRunCheck(s.id, "restock");
       }
     }
-    await notifyNew(found, `chg:${list.map((r) => r.id).join(",")}`.slice(0, 190), found.filter(Boolean).length > 1 ? `⚠️ 売切の見張り：${found.filter(Boolean).length}件` : undefined);
-    await markWatchRan();
-  } catch {
-    /* 見張りの失敗で、操作は止めない */
-  }
+    return found;
 }
 
-/** この時刻の前後 5 分に、売切になったお酒（同じお酒は 1 回） */
+/** この時刻までの 5 分に、売切になったお酒（同じお酒は 1 回。前だけを見る＝0 分・4.9 分・9.8 分を「5 分以内に 3 本」にしない） */
 async function soldoutsAround(atMs: number): Promise<{ sakeId: number; changeId: number; atMs: number; source: string }[]> {
   try {
     const rows = await all<{ id: number; sake_id: number; at_ms: number; source: string }>(
       `SELECT id, sake_id, at_ms, source FROM sake_changes WHERE at_ms BETWEEN ? AND ? AND next_status = 'soldout' AND prev_status != 'soldout' ORDER BY at_ms`,
-      [atMs - 5 * MIN, atMs + 5 * MIN]
+      [atMs - 5 * MIN, atMs]
     );
     const seen = new Map<number, { sakeId: number; changeId: number; atMs: number; source: string }>();
     for (const r of rows) if (!seen.has(Number(r.sake_id))) seen.set(Number(r.sake_id), { sakeId: Number(r.sake_id), changeId: Number(r.id), atMs: Number(r.at_ms), source: String(r.source) });
@@ -200,9 +207,28 @@ async function lastSoldoutBefore(sakeId: number, atMs: number): Promise<{ change
 // ③ 注文のあと: 1 回 10 杯以上（日報）・瓶の量より多く出ているのに販売中（すぐ LINE）
 // ============================================================================
 
-export async function afterOrder(items: { sakeId: number; cups: number }[], via: { from: "mo" | "app"; table?: string; orderRef?: string }): Promise<void> {
+type OrderVia = { from: "mo" | "app"; table?: string; orderRef?: string };
+export async function afterOrder(items: { sakeId: number; cups: number }[], via: OrderVia): Promise<void> {
+  await afterOrderAll([], items, via);
+}
+
+/** 注文 1 回ぶん: 残数・売切の変化（記録）と、注文そのもの（10 杯以上・瓶の量より多い）を、まとめて 1 通に */
+export async function afterOrderAll(recs: (ChangeRecord | null)[], items: { sakeId: number; cups: number }[], via: OrderVia): Promise<void> {
   try {
-    if (!items.length) return;
+    const list = recs.filter((r): r is ChangeRecord => !!r);
+    let found: (Finding | null)[] = [];
+    try { if (list.length) found = await changeFindings(list); } catch { /* 片方の失敗で、もう片方は止めない */ }
+    try { if (items.length) found = found.concat(await orderFindings(items, via)); } catch { /* */ }
+    if (!list.length && !items.length) return;
+    const n = found.filter((f) => !!f && URGENT_KINDS.has(f.kind)).length;
+    await notifyNew(found, `ord:${via.from}:${via.orderRef || list.map((r) => r.id).join(",") || Date.now()}`.slice(0, 190), n > 1 ? `⚠️ 日本酒の見張り（注文のあと）：${n}件` : undefined);
+    await markWatchRan();
+  } catch {
+    /* 見張りの失敗で、注文は止めない */
+  }
+}
+
+async function orderFindings(items: { sakeId: number; cups: number }[], via: OrderVia): Promise<(Finding | null)[]> {
     const found: (Finding | null)[] = [];
     const per = new Map<number, number>();
     for (const it of items) per.set(it.sakeId, (per.get(it.sakeId) ?? 0) + it.cups);
@@ -217,7 +243,9 @@ export async function afterOrder(items: { sakeId: number; cups: number }[], via:
         detail: { cups, table: via.table || "", ref: via.orderRef || "" },
       }));
     }
-    const live = [...sakes.values()].filter((s) => s.status !== "soldout" && !Number(s.archived));
+    // 瓶の始まりが記録されていないお酒（見張りを入れる前からの瓶）は、数えない。
+    // 納品日から数えると、売切→販売中に戻した前の瓶まで足してしまい、「押し忘れかも」がまちがって出る（次の瓶から数える）
+    const live = [...sakes.values()].filter((s) => s.status !== "soldout" && !Number(s.archived) && s.bottle_started_ms != null);
     const starts = new Map<number, number | null>(live.map((s) => [s.id, bottleStartOf(s)]));
     const counts = await cupsSinceMany(starts);
     for (const s of live) {
@@ -231,11 +259,7 @@ export async function afterOrder(items: { sakeId: number; cups: number }[], via:
         detail: { cups, bottleCups: bc, bottleStart: starts.get(s.id) ?? null },
       }));
     }
-    await notifyNew(found, `ord:${via.from}:${via.orderRef || Date.now()}`);
-    await markWatchRan();
-  } catch {
-    /* 見張りの失敗で、注文は止めない */
-  }
+    return found;
 }
 
 // ============================================================================

@@ -29,7 +29,12 @@ export async function POST(req: NextRequest) {
         result.brewery = bp.brewery;
         result.prefecture = bp.prefecture;
         checkNote = bp.note;
+      } else if (bp.failed) {
+        // 調べられなかった（時間切れなど）: ラベルで読んだ値は消さない。確かめてもらう
+        needsCheck.push("brewery", "prefecture");
+        checkNote = "Webで確かめられませんでした（ラベルで読んだまま）。蔵元と県を確かめてください";
       } else {
+        // 調べたが確かでない: 推測で埋めない（空にして要確認）
         result.brewery = "";
         result.prefecture = "";
         needsCheck.push("brewery", "prefecture");

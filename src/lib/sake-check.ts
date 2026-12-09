@@ -340,7 +340,13 @@ export async function runCheck(sakeId: number, cause: string, opts: { backLabel?
   const hash = contentHash(s);
   let checkId = 0;
   try {
-    const ins = await run("INSERT INTO sake_checks (sake_id, content_hash, started_ms, cause, model) VALUES (?, ?, ?, ?, ?)", [s.id, hash, startedMs, cause.slice(0, 20), CHECK_MODEL]);
+    // 1 日 20 本まで: 数えるのと入れるのを 1 つの文で（2 台が同時に押しても、20 本を超えない）
+    const ins = await run(
+      `INSERT INTO sake_checks (sake_id, content_hash, started_ms, cause, model)
+       SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM sake_checks WHERE started_ms >= ? AND state != 'skipped') < ?`,
+      [s.id, hash, startedMs, cause.slice(0, 20), CHECK_MODEL, jstDayStart(startedMs), DAILY_AI_MAX]
+    );
+    if (ins.rowsAffected < 1) return { ok: false, checkId: 0, error: `きょうはもう${DAILY_AI_MAX}本調べました（あすの朝、残りを調べます）`, skipped: true };
     checkId = Number(ins.lastInsertRowid) || 0;
   } catch {
     return { ok: false, checkId: 0, error: "db_error", skipped: true };

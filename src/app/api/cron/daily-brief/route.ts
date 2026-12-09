@@ -41,6 +41,22 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, sent: false, events: brief.events, error: "notify_unconfigured" }, { status: 503 });
   }
 
+  // 日報の宛先がグループなら、見張りはグループに出さず、オーナー個人へ別の 1 通で送る
+  if (process.env.SAKE_NOTIFY_TARGET === "group" && brief.split.watchText) {
+    let mainSent = true;
+    if (brief.split.mainText) {
+      mainSent = await notifyOffice(brief.split.mainText);
+      if (mainSent) await markBriefSent(brief.split.mainKeys, true);
+    }
+    const watchSent = await notifyOffice(brief.split.watchText, { target: "owner" });
+    if (watchSent) {
+      await markBriefSent(brief.split.watchKeys, true);
+      await markBriefed(brief.watchLineIds);
+    }
+    const ok = mainSent && watchSent;
+    return NextResponse.json({ ok, sent: ok, mainSent, watchSent, events: brief.events, sections: brief.sections }, { status: ok ? 200 : 502 });
+  }
+
   const sent = await notifyOffice(brief.text);
   // 送信に成功した時だけ「送信済み」を記録＝失敗した日のイベントは翌日の日報で再度拾われる
   if (sent) {
