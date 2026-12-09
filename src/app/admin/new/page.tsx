@@ -68,6 +68,8 @@ export default function NewSake() {
   const [photo, setPhoto] = useState<{ base64: string; preview: string } | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [error, setError] = useState("");
+  // 要確認（2026-12-09 見張り）: AI が Web で確かめられなかった項目（蔵元・都道府県）。空のままでも登録できる（あとで見張りが知らせる）
+  const [needsCheck, setNeedsCheck] = useState<string[]>([]);
   const [statusMsg, setStatusMsg] = useState("AIがラベルを読んでいます…");
 
   // 写真からAIで読み取り→項目を自動入力（撮影登録）
@@ -93,7 +95,9 @@ export default function NewSake() {
         const r = (await res.json()) as Omit<Draft, "price" | "season_label" | "is_hidden"> & {
           confidence: number;
           bbox?: Bbox;
+          needsCheck?: string[];
         };
+        setNeedsCheck(Array.isArray(r.needsCheck) ? r.needsCheck : []);
         if (r.bbox) bbox = r.bbox;
         setDraft({ ...EMPTY, ...r, price: "", taste_tags: r.taste_tags ?? [], pairings: r.pairings ?? [] });
       } else {
@@ -146,6 +150,7 @@ export default function NewSake() {
 
   function startManual() {
     setManual(true);
+    setNeedsCheck([]);
     setDraft(EMPTY);
     setPhoto(null);
     setError("");
@@ -153,6 +158,7 @@ export default function NewSake() {
   }
 
   function reset() {
+    setNeedsCheck([]);
     setPhase("idle");
     setManual(false);
     setPhoto(null);
@@ -169,8 +175,11 @@ export default function NewSake() {
       grade: draft.grade,
       price: draft.price ? Number(draft.price) : null,
     });
-    if (missing.length) {
-      setError(`必須項目が未入力です：${missing.join("・")}`);
+    // AI が確かめられなかった蔵元・都道府県（要確認）は、空のままでも登録できる
+    const skip = new Set([needsCheck.includes("brewery") ? "酒蔵" : "", needsCheck.includes("prefecture") ? "都道府県" : ""].filter(Boolean));
+    const missingNow = missing.filter((m) => !(skip.has(m) && !(m === "酒蔵" ? draft.brewery : draft.prefecture).trim()));
+    if (missingNow.length) {
+      setError(`必須項目が未入力です：${missingNow.join("・")}`);
       return;
     }
     setPhase("saving");
@@ -307,6 +316,11 @@ export default function NewSake() {
             <Field label="補足" value={draft.sub_name} onChange={(v) => set({ sub_name: v })} placeholder="例: 山田錦 無濾過生原酒" />
             <Field label="酒蔵 ＊" value={draft.brewery} onChange={(v) => set({ brewery: v })} placeholder="例: 木屋正酒造（必須）" />
             <Field label="都道府県 ＊" value={draft.prefecture} onChange={(v) => set({ prefecture: v })} placeholder="例: 三重県（必須）" />
+            {needsCheck.length > 0 && (!draft.brewery.trim() || !draft.prefecture.trim()) && (
+              <p className="rounded-xl bg-amber-50 px-3 py-2 text-[12px] font-bold leading-relaxed text-amber-900 ring-1 ring-amber-200">
+                要確認：AI が蔵元・都道府県を確かめられませんでした。分かれば入れてください。空のままでも登録できます（あとで見張りが知らせます）。
+              </p>
+            )}
             <Field label="特定名称 ＊" value={draft.grade} onChange={(v) => set({ grade: v })} placeholder="例: 純米吟醸（必須）" />
             <Field label="価格 (円) ＊" value={draft.price} onChange={(v) => set({ price: v.replace(/[^0-9]/g, "") })} inputMode="numeric" placeholder="必須" />
           </div>

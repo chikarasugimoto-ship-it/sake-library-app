@@ -24,7 +24,8 @@ export function ArchiveList({ initial }: { initial: Item[] }) {
     const prev = items;
     setItems((list) => list.filter((i) => i.id !== s.id)); // 楽観的に消す
     // 消去（archived）は archived=false で復元、売切れは status=available で提供中へ
-    const body = s.type === "deleted" ? { archived: false } : { status: "available" };
+    // source: 見張りの記録の「どこから」（売切・削除の一覧から戻した）
+    const body = s.type === "deleted" ? { archived: false, source: "archive_page" } : { status: "available", source: "archive_page" };
     const res = await fetch(`/api/admin/sakes/${s.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },

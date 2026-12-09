@@ -147,10 +147,91 @@ const MIGRATIONS = [
   "ALTER TABLE sakes ADD COLUMN kan_ok INTEGER DEFAULT 0",
   // 厨房モニターからの売り切れの控えに、売り切れにしたときのお酒の更新日時（2026-11-27。前の形の表がある DB のため）
   "ALTER TABLE kitchen_soldout ADD COLUMN sold_updated_at TEXT NOT NULL DEFAULT ''",
+  // ===== 日本酒の見張り（2026-12-09。lib/sake-log.ts・lib/sake-watch.ts・lib/sake-check.ts）=====
+  // 瓶の始まり（ミリ秒）。新しく登録・納品・売切から戻した時に入れる。杯数は「この瓶」＝ここから数える。NULL＝前の形（納品日から数える）
+  "ALTER TABLE sakes ADD COLUMN bottle_started_ms INTEGER",
+  // 販売中⇔売切・残数・削除の変更の記録（いつ・だれ・どこから・前と後）
+  `CREATE TABLE IF NOT EXISTS sake_changes (
+    id INTEGER PRIMARY KEY,
+    sake_id INTEGER NOT NULL,
+    at_ms INTEGER NOT NULL,
+    who TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    prev_status TEXT NOT NULL DEFAULT '',
+    next_status TEXT NOT NULL DEFAULT '',
+    prev_stock INTEGER,
+    next_stock INTEGER,
+    prev_archived INTEGER NOT NULL DEFAULT 0,
+    next_archived INTEGER NOT NULL DEFAULT 0,
+    detail TEXT NOT NULL DEFAULT ''
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_sake_changes_sake ON sake_changes(sake_id, at_ms)",
+  "CREATE INDEX IF NOT EXISTS idx_sake_changes_at ON sake_changes(at_ms)",
+  // 見張りが見つけたこと（要確認）。key で同じものを 2 回作らない。status: open → resolved
+  `CREATE TABLE IF NOT EXISTS sake_watch (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
+    sake_id INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT '',
+    urgent INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open',
+    resolution TEXT NOT NULL DEFAULT '',
+    resolved_by TEXT NOT NULL DEFAULT '',
+    created_ms INTEGER NOT NULL,
+    resolved_ms INTEGER
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_sake_watch_open ON sake_watch(status, sake_id)",
+  // 内容の AI チェックの結果（1 回 1 行）。content_hash が同じなら調べ直さない
+  `CREATE TABLE IF NOT EXISTS sake_checks (
+    id INTEGER PRIMARY KEY,
+    sake_id INTEGER NOT NULL,
+    content_hash TEXT NOT NULL DEFAULT '',
+    started_ms INTEGER NOT NULL,
+    finished_ms INTEGER,
+    state TEXT NOT NULL DEFAULT 'running',
+    cause TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    cost_usd REAL NOT NULL DEFAULT 0,
+    usage TEXT NOT NULL DEFAULT '',
+    result TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT ''
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_sake_checks_sake ON sake_checks(sake_id, id)",
+  "CREATE INDEX IF NOT EXISTS idx_sake_checks_started ON sake_checks(started_ms)",
+  // 「今のままで合っている」の控え（項目ごと。値が変わったら、また聞く）
+  `CREATE TABLE IF NOT EXISTS sake_acks (
+    sake_id INTEGER NOT NULL,
+    field TEXT NOT NULL,
+    value TEXT NOT NULL DEFAULT '',
+    at_ms INTEGER NOT NULL,
+    who TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (sake_id, field)
+  )`,
+  // 見張りの LINE（送った・まとめる・送れなかった）。key で同じ内容を 2 回送らない
+  `CREATE TABLE IF NOT EXISTS watch_line (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
+    text TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'pending',
+    created_ms INTEGER NOT NULL,
+    sent_ms INTEGER,
+    tries INTEGER NOT NULL DEFAULT 0
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_watch_line_state ON watch_line(state, created_ms)",
+  // その LINE の、見張りの要確認（key の JSON 配列）。朝・日報で送り直す前に、もう済んだ（だれかが押した・自動で閉じた）ものは送らない
+  "ALTER TABLE watch_line ADD COLUMN fkeys TEXT NOT NULL DEFAULT '[]'",
 ];
 
 async function init() {
   const c = getClient();
+  // 手元のファイルの DB（開発・テスト）だけ: ほかの書き込みと重なったら、すぐ失敗せずに少し待つ（2026-12-09。
+  // 見張りが返事のあとで書くようになり、テストの書き込みと重なることがある。本番の Turso には関係ない）
+  if (!process.env.TURSO_DATABASE_URL || process.env.TURSO_DATABASE_URL.startsWith("file:")) {
+    try { await c.execute("PRAGMA busy_timeout = 5000"); } catch { /* 使えない作りなら、そのまま */ }
+  }
   for (const sql of SCHEMA) await c.execute(sql);
   for (const sql of MIGRATIONS) {
     try {

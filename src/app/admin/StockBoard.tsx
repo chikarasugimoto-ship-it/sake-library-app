@@ -7,6 +7,7 @@ import { digestDays, daysSinceDelivery, fmtMD, missingInfo, photoUrl } from "@/l
 import { resizeForAI, buildDisplayPhoto, type Bbox } from "@/lib/photo";
 import { PasswordChange } from "./PasswordChange";
 import { PASSWORD_REQUIRED } from "@/lib/staff-login";
+import { WatchBanner } from "./watch/WatchBanner";
 
 const STATUS_LABELS: { value: Sake["status"]; label: string; activeClass: string }[] = [
   { value: "available", label: "提供中", activeClass: "bg-moss text-white" },
@@ -334,7 +335,9 @@ export function StockBoard({
 
   return (
     <main className="mx-auto max-w-lg pb-32">
-      <header className="px-6 pt-12 pb-2">
+      {/* 日本酒の見張り（要確認・売切でいいですか？）。読めなくても在庫ボードはそのまま使える */}
+      <WatchBanner onStatus={(id, st) => setSakes((list) => list.map((x) => (x.id === id ? { ...x, status: st } : x)))} />
+      <header className="px-6 pt-8 pb-2">
         <p className="text-[11px] font-bold tracking-[0.3em] text-ink-soft">STAFF</p>
         <h1 className="mt-1 text-2xl font-bold">在庫ボード</h1>
         <p className="mt-1 text-xs text-ink-soft">タップで切替・つかんで並べ替え</p>

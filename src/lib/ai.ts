@@ -4,6 +4,9 @@ const CLAUDE_MODEL = "claude-opus-4-8";
 // 英訳は単純作業なので高速・低コストの Sonnet を使う（Opusだと遅くタイムアウトしやすい）
 const TRANSLATE_MODEL = "claude-sonnet-4-6";
 
+// 特定名称の選択肢（2026-12-09 オーナー指示で 大吟醸・吟醸・特別本醸造・表示なし を足した。見張りの lib/sake-watch.ts の GRADES と同じ）
+export const GRADE_CHOICES = "純米大吟醸/純米吟醸/特別純米/純米/大吟醸/吟醸/特別本醸造/本醸造/普通酒/表示なし";
+
 export const TASTE_TAGS = [
   "辛口",
   "甘口",
@@ -48,9 +51,9 @@ const SYSTEM = `あなたは日本酒に精通したソムリエ兼データ入�
 {
   "brand": "銘柄名（例: 而今）",
   "sub_name": "銘柄の補足（例: 純米吟醸 山田錦 / 無ければ空文字）",
-  "brewery": "酒蔵名（例: 木屋正酒造)",
-  "prefecture": "都道府県（例: 三重県）",
-  "grade": "特定名称（純米大吟醸/純米吟醸/特別純米/純米/本醸造/普通酒 のいずれか。不明なら空文字）",
+  "brewery": "酒蔵名（例: 木屋正酒造)。ラベルに書いてある蔵の名前。読めなければ空文字（推測しない）",
+  "prefecture": "蔵の所在地の都道府県（例: 三重県）。お米の産地ではない。ラベルで確かめられなければ空文字（推測しない）",
+  "grade": "特定名称（${GRADE_CHOICES} のいずれか。ラベルに特定名称の表示が無ければ「表示なし」。読めなければ空文字。米の名前や「生酒」は入れない）",
   "taste_tags": [${TASTE_TAGS.map((t) => `"${t}"`).join(", ")} から1〜3個],
   "pairings": [],
   "taste_chart": { "sweet": 0-5, "acid": 0-5, "aroma": 0-5, "sharp": 0-5 },
@@ -207,7 +210,7 @@ export async function enrichSakeFromText(info: {
 
 返すJSONの形式:
 {
-  "grade": "特定名称（純米大吟醸/純米吟醸/特別純米/純米/本醸造/普通酒 のいずれか。確証がなければ空文字）",
+  "grade": "特定名称（${GRADE_CHOICES} のいずれか。確証がなければ空文字。米の名前や「生酒」は入れない）",
   "sub_name": "銘柄の補足（例: 山田錦 無濾過生原酒 / 不明なら空文字）",
   "taste_tags": [${TASTE_TAGS.map((t) => `"${t}"`).join(", ")} から1〜3個],
   "taste_chart": { "sweet": 1-5, "acid": 1-5, "aroma": 1-5, "sharp": 1-5 },
@@ -615,4 +618,41 @@ function normalizeBbox(b: unknown): { x: number; y: number; w: number; h: number
   if (x + w > 1) w = 1 - x;
   if (y + h > 1) h = 1 - y;
   return { x, y, w, h };
+}
+
+
+// ===== 蔵元・都道府県を調べてから入れる（2026-12-09 オーナー指示「日本酒の見張り」）=====
+// 登録の AI（ラベル読み取り）のあとで、Web で蔵元の公式サイト・酒販店を調べて、蔵元と都道府県（蔵の所在地）を確かめる。
+// 確かめられたら入れる。確かでなければ空にして「要確認」にする（登録画面は、空のままでも登録できる。見張りが知らせる）。
+export type BreweryCheck = { brewery: string; prefecture: string; sure: boolean; note: string };
+export async function verifyBreweryPref(info: { brand: string; subName?: string; brewery?: string; prefecture?: string }): Promise<BreweryCheck> {
+  const none: BreweryCheck = { brewery: "", prefecture: "", sure: false, note: "" };
+  if (!aiAvailable() || !info.brand?.trim()) return none;
+  const client = new Anthropic();
+  const SYS = `あなたは日本酒の表示を確かめる係です。指定の日本酒の「蔵元（造っている蔵の正式な名前）」と「都道府県（蔵の所在地）」を、Web検索で蔵元の公式サイト・酒販店のサイトから確かめます。
+- 都道府県は蔵の所在地。お米の産地と混ぜない（北海道産の米を使う高知の蔵なら「高知県」）。47都道府県の名前（「県」まで）で答える
+- 銘柄名と蔵元名を取りちがえない（例: 電照菊の蔵元は寒菊銘醸）
+- 確かめられたときだけ sure を true。サイト同士が食いちがう・見つからないときは false（推測で埋めない）
+最後に JSON だけを返す（前置き・コードフェンスなし）: {"brewery":"","prefecture":"","sure":true,"note":"根拠のサイト名など短く"}`;
+  try {
+    const q = [info.brand, info.subName].filter(Boolean).join(" ");
+    const hint = [info.brewery && `ラベルの蔵元: ${info.brewery}`, info.prefecture && `ラベルの県: ${info.prefecture}`].filter(Boolean).join(" / ");
+    const res = await client.messages.create(
+      {
+        model: CLAUDE_MODEL,
+        max_tokens: 4000,
+        system: SYS,
+        tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 4 }] as unknown as Anthropic.Tool[],
+        messages: [{ role: "user", content: `日本酒: ${q}${hint ? `（${hint}）` : ""}` }],
+      },
+      { timeout: 45_000, maxRetries: 0 }
+    );
+    const text = res.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("").trim();
+    const m = text.match(/\{[\s\S]*\}\s*$/);
+    const j = m ? (JSON.parse(m[0]) as Partial<BreweryCheck>) : null;
+    if (!j) return none;
+    return { brewery: String(j.brewery || "").trim().slice(0, 60), prefecture: String(j.prefecture || "").trim().slice(0, 10), sure: !!j.sure, note: String(j.note || "").slice(0, 120) };
+  } catch {
+    return none; // 調べられなかった＝確かでない（空にして要確認）
+  }
 }

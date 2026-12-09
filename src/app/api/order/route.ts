@@ -209,7 +209,7 @@ export async function POST(req: NextRequest) {
 
     // #9 注文→在庫の自動減算と自動売切（残数を「意図して」管理している銘柄のみ）。
     // 本体は lib/stock-consume.ts（2026-09-30 MOからの注文 /api/order/consume と共通化。動きは移動前と同一）。
-    await consumeSakeStock(ordered);
+    await consumeSakeStock(ordered, { from: "app", table: tableNumber, orderRef: String(placed.orderId) });
 
     const res = NextResponse.json({ ok: true, orderId: placed.orderId, tableNumber, ordered, unresolved });
     // 初回注文でこの卓セッションにひもづけ（以降このセッションのみ。会計でセッションが変われば再読込が必要）

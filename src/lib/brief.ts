@@ -2,6 +2,7 @@ import { all, audit } from "./db";
 import { collectCupStats, type CupStat } from "./cups";
 import { bottleCups, fmtMD } from "./types";
 import { digestLabel } from "./notify";
+import { watchBriefSection } from "./sake-watch";
 
 // ============================================================================
 // スマート日報（質重視）
@@ -37,7 +38,8 @@ export type BriefResult = {
   events: number; // イベント件数（0なら送らない）
   text: string; // LINE本文（events=0 なら空）
   keys: string[]; // 送信済み管理用のイベントキー
-  sections: { soldout: number; surge: number; rank: number; low: number; gap: number; food: number };
+  sections: { soldout: number; surge: number; rank: number; low: number; gap: number; food: number; watch: number };
+  watchLineIds: number[]; // 見張りの LINE で送れなかった・上限を超えた分（日報が送れたら閉じる）
 };
 
 // --- フードの売切（すぎだまMO連携）---
@@ -216,8 +218,12 @@ export async function buildDailyBrief(): Promise<BriefResult> {
     keys.push(key);
   }
 
+  // --- 7. 日本酒の見張り（2026-12-09。最大 5 行・内容の間違いが一番上。何もない日は出さない）---
+  const watch = await watchBriefSection(sent);
+  keys.push(...watch.keys);
+
   // 送信判定: 日本酒イベント0件でもフード売切があれば送る（両方0件の日だけ沈黙）
-  const events = secSoldout.length + secMove.length + secLow.length + secGap.length + secFood.length;
+  const events = secSoldout.length + secMove.length + secLow.length + secGap.length + secFood.length + watch.lines.length;
   let text = "";
   if (events > 0) {
     const today = new Intl.DateTimeFormat("ja-JP", { month: "numeric", day: "numeric", timeZone: "Asia/Tokyo" }).format(new Date());
@@ -227,6 +233,7 @@ export async function buildDailyBrief(): Promise<BriefResult> {
     if (secLow.length) parts.push("", "■ 残りわずか", ...secLow);
     if (secGap.length) parts.push("", "■ 品揃えの示唆", ...secGap);
     if (secFood.length) parts.push("", "■ 🍜 フードの売切", ...secFood);
+    if (watch.lines.length) parts.push("", "■ 日本酒の見張り", ...watch.lines);
     text = parts.join("\n");
   }
 
@@ -234,7 +241,8 @@ export async function buildDailyBrief(): Promise<BriefResult> {
     events,
     text,
     keys,
-    sections: { soldout: secSoldout.length, surge: secMove.filter((l) => l.includes("🔥")).length, rank: secMove.filter((l) => l.includes("👑")).length, low: secLow.length, gap: secGap.length, food: secFood.length },
+    sections: { soldout: secSoldout.length, surge: secMove.filter((l) => l.includes("🔥")).length, rank: secMove.filter((l) => l.includes("👑")).length, low: secLow.length, gap: secGap.length, food: secFood.length, watch: watch.lines.length },
+    watchLineIds: watch.lineIds,
   };
 }
 

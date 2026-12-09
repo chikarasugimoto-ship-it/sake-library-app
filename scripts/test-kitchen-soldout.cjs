@@ -130,9 +130,17 @@ const photo = (extra = {}) => post({ op: "photo", image: IMG, media_type: "image
   if (!fs.existsSync(dbFile)) { console.error("✗ 使い捨ての DB が、決めた場所に出来ていない（本物の DB につないでいるおそれ）。止める"); process.exit(1); }
   const { createClient } = require(path.join(ROOT, "node_modules", "@libsql", "client"));
   const db = createClient({ url: "file:" + dbFile });
-  const q = async (sql, args = []) => (await db.execute({ sql, args })).rows;
+  await db.execute("PRAGMA busy_timeout = 5000").catch(() => {});
+  // サーバーが同時に書いていると SQLITE_BUSY になる（返事のあとで見張りが書く。2026-12-09）→ 少し待って、やり直す
+  const qx = (x) => q(x.sql, x.args);
+  const q = async (sql, args = []) => {
+    for (let i = 0; ; i++) {
+      try { return (await db.execute({ sql, args })).rows; }
+      catch (e) { if (!/SQLITE_BUSY/.test(String(e && e.code)) || i >= 120) throw e; if (i % 20 === 19) console.log("（DB が使用中。待っています）"); await sleep(250); }
+    }
+  };
   if (Number((await q("SELECT COUNT(*) AS n FROM sakes"))[0].n) !== 0 || first.status !== 200 || (first.j.sakes || []).length !== 0) { console.error("✗ 空のはずの DB に、日本酒がある。使い捨ての DB ではない。止める"); process.exit(1); }
-  const ins = (id, brand, sub, o = {}) => db.execute({
+  const ins = (id, brand, sub, o = {}) => qx({
     sql: `INSERT INTO sakes (id, brand, sub_name, brewery, prefecture, grade, price, status, archived, is_hidden, opened_at, soldout_at, stock_count, sort_order, bottle_size)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${o.soldDaysAgo != null ? `datetime('now','localtime','-${o.soldDaysAgo} days')` : "''"}, ?, ?, '1.8L')`,
     args: [id, brand, sub, o.brewery || "", o.pref || "", o.grade || "", o.price ?? 900, o.status || "available", o.archived ? 1 : 0, o.hidden ? 1 : 0, o.opened || "", o.stock ?? null, o.sort ?? id],
@@ -301,7 +309,7 @@ const photo = (extra = {}) => post({ op: "photo", image: IMG, media_type: "image
   {
     const n0 = Number((await q("SELECT COUNT(*) AS n FROM kitchen_soldout"))[0].n);
     // 同じ銘柄の種類ちがいが、きのう売り切れている（空いた瓶が撮られるのは、このころ）
-    await db.execute({ sql: "UPDATE sakes SET status = 'soldout', soldout_at = datetime('now','localtime','-1 days') WHERE id = 103", args: [] });
+    await q("UPDATE sakes SET status = 'soldout', soldout_at = datetime('now','localtime','-1 days') WHERE id = 103", []);
     queue.push(answer({ bottle: true, read: { brand: "田酒", sub_name: "", brewery: "" }, matches: [{ id: 102, confidence: 0.93 }, { id: 103, confidence: 0.45 }] }));
     const s1 = await photo();
     check("同じ銘柄の種類ちがいが、売り切れずみでも、自動では売り切れにしない（choose。売り切れずみの候補も出す＝KM が「売り切れずみ」と出す）",
@@ -309,7 +317,7 @@ const photo = (extra = {}) => post({ op: "photo", image: IMG, media_type: "image
     queue.push(answer({ bottle: true, read: { brand: "田酒", sub_name: "", brewery: "" }, matches: [{ id: 103, confidence: 0.97 }] }));
     const s1b = await photo();
     check("売り切れずみのお酒に、はっきり決まっても、同じ銘柄で売り切れでないお酒があれば、候補を出す", s1b.j.result === "choose" && s1b.j.candidates.map((c) => c.id).join() === "103,102" && (await sake(102)).status === "available", s1b.j);
-    await db.execute({ sql: "UPDATE sakes SET status = 'low', soldout_at = '' WHERE id = 103", args: [] });
+    await q("UPDATE sakes SET status = 'low', soldout_at = '' WHERE id = 103", []);
     // リストに無い番号に、高い確信度を付けている（AI は迷っている）
     queue.push(answer({ bottle: true, read: { brand: "新政", sub_name: "", brewery: "" }, matches: [{ id: 104, confidence: 0.92 }, { id: 104004, confidence: 0.91 }] }));
     const s2 = await photo();
@@ -346,7 +354,7 @@ const photo = (extra = {}) => post({ op: "photo", image: IMG, media_type: "image
     const f3 = await fam(110, [116]);
     const f4 = await fam(118, [117]);
     check("かっこ書き（【限定】而今と而今）・同じ蔵元（新政と亜麻猫・黒龍と黒竜）・頭の語が同じ（作と作 雅乃智）も、同じ銘柄として扱う（自動では売り切れにしない）", !f1 && !f2 && !f3 && !f4, [f1, f2, f3, f4]);
-    await db.execute({ sql: "UPDATE sakes SET archived = 1 WHERE id IN (114, 115, 116, 117, 118)", args: [] });
+    await q("UPDATE sakes SET archived = 1 WHERE id IN (114, 115, 116, 117, 118)", []);
     check("ここまで、控えは 1 行も増えていない", Number((await q("SELECT COUNT(*) AS n FROM kitchen_soldout"))[0].n) === n0);
   }
 
@@ -427,13 +435,13 @@ const photo = (extra = {}) => post({ op: "photo", image: IMG, media_type: "image
     check("2 台が同時に、同じお酒を売り切れにしても、売り切れにするのは 1 回（控えも 1 行）。もう片方は「もう売り切れ」", [a.j.result, b.j.result].sort().join() === "already,applied" && l.length === 1 && l[0].how === "pick" && (await audits("sake.soldout_event")).map((x) => JSON.parse(x.payload)).filter((x) => x.id === 110).length === 1, [a.j, b.j, l.length]);
     const logJ = Number(l[0].id);
     // そのあとで、納品 → また売り切れ（残数 0）になった
-    await db.execute({ sql: "UPDATE sakes SET status = 'soldout', soldout_at = datetime('now','localtime','+1 minutes'), stock_count = 0 WHERE id = ?", args: [110] });
+    await q("UPDATE sakes SET status = 'soldout', soldout_at = datetime('now','localtime','+1 minutes'), stock_count = 0 WHERE id = ?", [110]);
     const ch = await post({ op: "restore", logId: logJ });
     check("売り切れにしたあとで、状態が動いていたら（売切日がちがう）、元に戻さない（409 changed）", ch.status === 409 && ch.j.error === "changed" && (await sake(110)).status === "soldout" && (await logs(110))[0].undone_at === "", ch.j);
     check("…そのお酒は、「元に戻す」の所にも出ない", !(await call(URLK)).j.recent.some((x) => x.sake.id === 110));
     // だれかが、もう戻している
     const k1 = await post({ op: "soldout", sakeId: 111 });
-    await db.execute({ sql: "UPDATE sakes SET status = 'available', soldout_at = '' WHERE id = ?", args: [111] });
+    await q("UPDATE sakes SET status = 'available', soldout_at = '' WHERE id = ?", [111]);
     const ch2 = await post({ op: "restore", logId: k1.j.logId });
     check("在庫ボードで、もう提供中に戻してあるお酒も、同じ（409 changed。開栓日などを書きかえない）", ch2.status === 409 && ch2.j.error === "changed", ch2.j);
     // もう一度売り切れにした → 古いほうの控えでは、戻せない
@@ -442,7 +450,7 @@ const photo = (extra = {}) => post({ op: "photo", image: IMG, media_type: "image
     check("もう一度売り切れにしたら、古いほうの控えでは戻せない（409 changed）。新しいほうで戻せる", k2.j.result === "applied" && old.status === 409 && old.j.error === "changed" && (await post({ op: "restore", logId: k2.j.logId })).j.result === "restored" && (await sake(111)).status === "available", [k2.j, old.j]);
     // 24 時間を過ぎた
     const k3 = await post({ op: "soldout", sakeId: 111 });
-    await db.execute({ sql: "UPDATE kitchen_soldout SET created_at = datetime('now','localtime','-25 hours') WHERE id = ?", args: [k3.j.logId] });
+    await q("UPDATE kitchen_soldout SET created_at = datetime('now','localtime','-25 hours') WHERE id = ?", [k3.j.logId]);
     const late = await post({ op: "restore", logId: k3.j.logId });
     check("売り切れにしてから 24 時間を過ぎたら、ここからは戻せない（409 too_old。在庫ボードで戻す）", late.status === 409 && late.j.error === "too_old" && (await sake(111)).status === "soldout" && !(await call(URLK)).j.recent.some((x) => x.sake.id === 111), late.j);
     // 2 台が同時に「元に戻す」を押した
@@ -451,24 +459,24 @@ const photo = (extra = {}) => post({ op: "photo", image: IMG, media_type: "image
     check("2 台が同時に「元に戻す」を押しても、戻すのは 1 回。もう片方には「もう戻してある」と返す（「状態が変わった」とは言わない）", [u1.j.result || u1.j.error, u2.j.result || u2.j.error].sort().join() === "already_restored,restored" && (await sake(109)).status === "available", [u1.j, u2.j]);
     // 在庫ボードで、削除 → 復元 → 売切（売切日は、古いまま残る）
     const k6 = await post({ op: "soldout", sakeId: 102 });
-    await db.execute({ sql: "UPDATE sakes SET archived = 1, updated_at = datetime('now','localtime','+1 seconds') WHERE id = 102", args: [] });
-    await db.execute({ sql: "UPDATE sakes SET archived = 0, status = 'available', updated_at = datetime('now','localtime','+2 seconds') WHERE id = 102", args: [] });
-    await db.execute({ sql: "UPDATE sakes SET status = 'soldout', updated_at = datetime('now','localtime','+3 seconds') WHERE id = 102", args: [] });
+    await q("UPDATE sakes SET archived = 1, updated_at = datetime('now','localtime','+1 seconds') WHERE id = 102", []);
+    await q("UPDATE sakes SET archived = 0, status = 'available', updated_at = datetime('now','localtime','+2 seconds') WHERE id = 102", []);
+    await q("UPDATE sakes SET status = 'soldout', updated_at = datetime('now','localtime','+3 seconds') WHERE id = 102", []);
     const u6 = await post({ op: "restore", logId: k6.j.logId });
     check("KM から売り切れにしたあとで、在庫ボードで削除→復元→売切をしたお酒は、元に戻さない（409 changed。売切日が古いまま同じでも、更新日時で分かる）。「元に戻す」の所にも出ない",
       u6.status === 409 && u6.j.error === "changed" && (await sake(102)).status === "soldout" && !(await call(URLK)).j.recent.some((x) => x.sake.id === 102), u6.j);
-    await db.execute({ sql: "UPDATE sakes SET status = 'available', soldout_at = '' WHERE id = 102", args: [] });
+    await q("UPDATE sakes SET status = 'available', soldout_at = '' WHERE id = 102", []);
     // 売り切れにしたあとで、注文（遅れて届いた）が残数を 0 にした
     const k7 = await post({ op: "soldout", sakeId: 104 });
-    await db.execute({ sql: "UPDATE sakes SET stock_count = 0 WHERE id = 104", args: [] });
+    await q("UPDATE sakes SET stock_count = 0 WHERE id = 104", []);
     const listed7 = (await call(URLK)).j.recent.some((x) => x.sake.id === 104);
     const u7 = await post({ op: "restore", logId: k7.j.logId });
     check("売り切れにしたあとで残数が 0 になったお酒は、「元に戻す」の所に出さない・戻さない（409 changed）", !listed7 && u7.status === 409 && u7.j.error === "changed" && (await sake(104)).status === "soldout", [listed7, u7.j]);
-    await db.execute({ sql: "UPDATE sakes SET status = 'low', soldout_at = '', stock_count = 3, opened_at = '2026-11-25 19:30:00' WHERE id = 104", args: [] });
+    await q("UPDATE sakes SET status = 'low', soldout_at = '', stock_count = 3, opened_at = '2026-11-25 19:30:00' WHERE id = 104", []);
     // 夜の日報: その前の本当の売り切れは、報告する（ここまでの売切イベントを消してから、1 本だけで確かめる）
     await db.execute("DELETE FROM audit_logs WHERE action IN ('sake.soldout_event', 'sake.soldout_undone')");
     await ins(119, "鳳凰美田", "剱 辛口純米", { brewery: "小林酒造" });
-    await db.execute({ sql: "INSERT INTO audit_logs (store_id, action, payload, created_at) VALUES (1, 'sake.soldout_event', ?, datetime('now','localtime','-3 hours'))", args: [JSON.stringify({ id: 119, name: "鳳凰美田 剱", days: 5, cups: 18, deliveredAt: "", bottleSize: "1.8L" })] });
+    await q("INSERT INTO audit_logs (store_id, action, payload, created_at) VALUES (1, 'sake.soldout_event', ?, datetime('now','localtime','-3 hours'))", [JSON.stringify({ id: 119, name: "鳳凰美田 剱", days: 5, cups: 18, deliveredAt: "", bottleSize: "1.8L" })]);
     const k8 = await post({ op: "soldout", sakeId: 119 });
     const brMid = await call(`/api/cron/daily-brief?dry=1&token=${CRON}`);
     const u8 = await post({ op: "restore", logId: k8.j.logId });
@@ -476,7 +484,7 @@ const photo = (extra = {}) => post({ op: "photo", image: IMG, media_type: "image
     const houou = (String(br.j.text || "").match(/鳳凰美田/g) || []).length;
     check("夜の日報: KM のまちがいを元に戻しても、その前の本当の売り切れ（3 時間前）は「本日の完売」に残す（外すのは、KM で売り切れにしてから戻すまでのぶんだけ）",
       brMid.j.sections.soldout === 2 && u8.j.result === "restored" && br.j.sections.soldout === 1 && houou === 1, [brMid.j.sections, u8.j, br.j.sections, houou]);
-    await db.execute({ sql: "UPDATE sakes SET archived = 1 WHERE id = 119", args: [] });
+    await q("UPDATE sakes SET archived = 1 WHERE id = 119", []);
     // 残数つきのお酒
     const k4 = await post({ op: "soldout", sakeId: 104 });
     const s104 = await sake(104);

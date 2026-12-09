@@ -1,7 +1,9 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { revalidatePath } from "next/cache";
-import { get, run, audit } from "@/lib/db";
+import { all, get, run, audit } from "@/lib/db";
 import { isAdmin } from "@/lib/auth";
+import { logSakeChange, staffName, type SakeSnap, type ChangeRecord } from "@/lib/sake-log";
+import { afterSakeChange } from "@/lib/sake-watch";
 
 // 自動売切の全解除（2026-07-24 オーナー指示・在庫ボードの一括ボタンから実行）。
 //  背景: 残数を管理している銘柄が注文の積み重ねで残数0→営業中に無言で売切化し、
@@ -16,11 +18,25 @@ export async function POST() {
   const managed = await get<{ n: number }>("SELECT COUNT(*) AS n FROM sakes WHERE stock_count IS NOT NULL");
   const sold = await get<{ n: number }>("SELECT COUNT(*) AS n FROM sakes WHERE status = 'soldout' AND archived = 0");
 
+  // 見張りの記録（前）: 変わるお酒だけ
+  const befores = await all<{ id: number; status: string; stock_count: number | null; archived: number }>(
+    "SELECT id, status, stock_count, COALESCE(archived,0) AS archived FROM sakes WHERE stock_count IS NOT NULL OR (status = 'soldout' AND archived = 0)"
+  ).catch(() => []);
+
   await run("UPDATE sakes SET stock_count = NULL, updated_at = datetime('now','localtime') WHERE stock_count IS NOT NULL");
   await run(
     "UPDATE sakes SET status = 'available', soldout_at = '', updated_at = datetime('now','localtime') WHERE status = 'soldout' AND archived = 0"
   );
 
+  // 見張り: 1 本ずつ記録（どこから＝一括解除）
+  const who = await staffName();
+  const recs: (ChangeRecord | null)[] = [];
+  const atMs = Date.now();
+  for (const b of befores) {
+    const snap: SakeSnap = { id: Number(b.id), status: String(b.status), stock: b.stock_count == null ? null : Number(b.stock_count), archived: Number(b.archived) ? 1 : 0 };
+    recs.push(await logSakeChange(snap, snap.id, { source: "bulk_release", who, atMs }));
+  }
+  after(async () => { for (const r of recs) await afterSakeChange(r); });
   await audit("sake.disableAutoSoldout", { cleared: managed?.n ?? 0, restored: sold?.n ?? 0 });
   revalidatePath("/");
   return NextResponse.json({ ok: true, cleared: managed?.n ?? 0, restored: sold?.n ?? 0 });

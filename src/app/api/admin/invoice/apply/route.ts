@@ -1,9 +1,13 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { get, run, audit, SAKE_COLUMNS, type SakeRow } from "@/lib/db";
 import { isAdmin } from "@/lib/auth";
 import { toSake } from "@/lib/types";
 import { createSakeProduct, smaregiConfigured } from "@/lib/smaregi";
+import { snapSake, logSakeChange, startBottle, staffName, type ChangeRecord } from "@/lib/sake-log";
+import { afterSakeChange, afterContentChange } from "@/lib/sake-watch";
+
+export const maxDuration = 300; // 新しく登録したお酒の内容チェック（見張り）を、返事のあとで動かすことがある
 
 type ApplyItem = {
   brand: string;
@@ -22,6 +26,9 @@ export async function POST(req: NextRequest) {
 
   let created = 0;
   let updated = 0;
+  const who = await staffName();
+  const recs: (ChangeRecord | null)[] = [];
+  const createdIds: number[] = [];
   for (const it of items) {
     const brand = (it.brand ?? "").trim().slice(0, 60);
     if (!brand || !it.price || it.price <= 0) continue;
@@ -29,6 +36,7 @@ export async function POST(req: NextRequest) {
     const kubun = ["プレミア・希少", "期間限定"].includes(it.kubun) ? it.kubun : "通常";
 
     if (it.sakeId) {
+      const before = await snapSake(it.sakeId); // 見張りの記録（前）
       // 再納品＝新しい在庫が届いた：納品日を更新し、売切記録をリセットして提供中に戻す
       // （納品→売切の消化サイクルをこの納品から数え直す）
       await run(
@@ -36,6 +44,9 @@ export async function POST(req: NextRequest) {
         [it.price, it.cost_excl_tax ?? null, size, kubun, it.sakeId]
       );
       updated++;
+      // 見張り: 記録（どこから＝納品の取込）・新しい瓶の始まり（杯数はここから数える）
+      recs.push(await logSakeChange(before, it.sakeId, { source: "invoice", who }));
+      await startBottle(it.sakeId);
     } else {
       const { lastInsertRowid } = await run(
         // kan_ok=1: 新規銘柄は既定で熱燗可（2026-08-18 オーナー指示「すべての銘柄で熱燗できるように」。不可にしたい銘柄だけ在庫ボードで個別OFF）
@@ -44,6 +55,7 @@ export async function POST(req: NextRequest) {
         [brand, it.price, it.cost_excl_tax ?? null, size, kubun]
       );
       created++;
+      if (lastInsertRowid) { await startBottle(lastInsertRowid); createdIds.push(lastInsertRowid); }
       // スマレジ商品も作成（注文連携用）。失敗しても登録は維持
       if (smaregiConfigured() && lastInsertRowid) {
         try {
@@ -56,7 +68,11 @@ export async function POST(req: NextRequest) {
       }
     }
   }
-  await audit("invoice.apply", { created, updated });
+  await audit("invoice.apply", { created, updated, ids: items.map((x) => x.sakeId).filter(Boolean), createdIds });
+  after(async () => {
+    for (const r of recs) await afterSakeChange(r);
+    for (const id of createdIds) await afterContentChange(id, "create");
+  });
   revalidatePath("/");
   return NextResponse.json({ ok: true, created, updated });
 }

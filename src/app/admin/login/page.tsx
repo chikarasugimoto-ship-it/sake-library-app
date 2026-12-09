@@ -37,7 +37,9 @@ export default function AdminLogin() {
           if (PASSWORD_REQUIRED && remember) localStorage.setItem(AUTH_KEY, JSON.stringify({ name: loginName, pw }));
           else localStorage.removeItem(AUTH_KEY);
         } catch {}
-        window.location.assign("/admin");
+        // 見張りの LINE のリンクから来たときは、その確認画面へ（/admin/watch… だけ。ほかの行き先には飛ばさない）
+        const next = new URLSearchParams(window.location.search).get("next") || "";
+        window.location.assign(/^\/admin\/watch(\/\d+)?$/.test(next) ? next : "/admin");
         return;
       }
       if (fromAuto) {

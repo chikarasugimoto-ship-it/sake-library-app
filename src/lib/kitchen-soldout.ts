@@ -1,3 +1,6 @@
+import { after as afterResponse } from "next/server";
+import { snapSake, logSakeChange } from "./sake-log";
+import { afterSakeChange } from "./sake-watch";
 import { timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
@@ -106,6 +109,7 @@ export async function markSoldout(sakeId: number, how: How, detail: unknown = ""
   const before = await get<Row & { opened_at: string }>(`SELECT ${COLS}, COALESCE(opened_at,'') AS opened_at FROM sakes WHERE id = ? AND archived = 0`, [sakeId]);
   if (!before) return { code: "not_found" };
   if (before.status === "soldout") return { code: "already", sake: toKitchenSake(before) };
+  const snap = await snapSake(sakeId); // 見張りの記録（前）
   const upd = await run(
     `UPDATE sakes SET status = 'soldout', opened_at = '',
             soldout_at = CASE WHEN soldout_at IS NULL OR soldout_at = '' THEN datetime('now','localtime') ELSE soldout_at END,
@@ -121,7 +125,10 @@ export async function markSoldout(sakeId: number, how: How, detail: unknown = ""
     sakeId, how, prevStatus, before.opened_at, after.soldout_at, after.updated_at, (typeof detail === "string" ? detail : JSON.stringify(detail ?? "")).slice(0, 500),
   ]);
   await audit("sake.status", { id: sakeId, status: "soldout", by: "km", how });
-  await recordSoldoutEvent(sakeId); // 夜の日報が拾う（LINE は送らない）
+  await recordSoldoutEvent(sakeId); // 夜の日報が拾う（LINE は送らない。見張りが「おかしい」と見たときだけ、見張りが送る）
+  // 見張り: 記録（どこから＝写真AIの自動／KMの一覧）。おかしい売切かは、返事のあとで調べる
+  const rec = await logSakeChange(snap, sakeId, { source: how === "photo" ? "km_photo" : "km_list", who: "KM", detail: { how, logId: Number(ins.lastInsertRowid) || 0 } });
+  try { afterResponse(() => afterSakeChange(rec)); } catch { /* リクエストの外 */ }
   revalidatePath("/");
   revalidatePath(`/sake/${sakeId}`);
   return { code: "soldout", logId: Number(ins.lastInsertRowid) || 0, sake: toKitchenSake(after) };
@@ -145,6 +152,7 @@ export async function restoreSoldout(logId: number): Promise<RestoreResult> {
   const latest = await get<{ id: number }>("SELECT MAX(id) AS id FROM kitchen_soldout WHERE sake_id = ?", [log.sake_id]);
   if (Number(latest?.id) !== Number(log.id)) return { code: "changed" };
   const prev = log.prev_status === "low" ? "low" : "available";
+  const snap = await snapSake(log.sake_id); // 見張りの記録（前）
   // 売り切れにしたときから、お酒が動いていないこと: 売切日が同じ・更新日時が同じ（在庫ボードの削除→復元→売切、納品、残数の変更などで変わる）・残数が 0 でない
   const upd = await run(
     `UPDATE sakes SET status = ?, soldout_at = '', opened_at = ?, updated_at = datetime('now','localtime')
@@ -159,6 +167,8 @@ export async function restoreSoldout(logId: number): Promise<RestoreResult> {
   }
   await run("UPDATE kitchen_soldout SET undone_at = datetime('now','localtime') WHERE id = ? AND undone_at = ''", [log.id]);
   await audit("sake.status", { id: log.sake_id, status: prev, by: "km", undo: true });
+  const rec = await logSakeChange(snap, log.sake_id, { source: "km_undo", who: "KM", detail: { logId: log.id } }); // 同じ瓶に戻す（瓶の始まりは変えない）
+  try { afterResponse(() => afterSakeChange(rec)); } catch { /* リクエストの外 */ }
   // 夜の日報が、この売り切れを「完売」として報告しないように（lib/brief.ts の todaysSoldouts が見る）。
   // kmAt = KM から売り切れにした時刻。日報は、この時刻から「元に戻す」までの売切イベントだけを外す（それより前の、本当の売り切れは、報告する）
   await audit("sake.soldout_undone", { id: log.sake_id, logId: log.id, kmAt: log.created_at });

@@ -9,6 +9,8 @@ export function middleware(req: NextRequest) {
     if (!req.cookies.get("sksl_staff")?.value) {
       const url = req.nextUrl.clone();
       url.pathname = "/admin/login";
+      // 見張りの LINE のリンク（/admin/watch/…）から来たら、ログインのあとで、その画面に戻す（それ以外の行き先は付けない）
+      url.search = /^\/admin\/watch(\/\d+)?$/.test(pathname) ? `?next=${encodeURIComponent(pathname)}` : "";
       return NextResponse.redirect(url);
     }
   }

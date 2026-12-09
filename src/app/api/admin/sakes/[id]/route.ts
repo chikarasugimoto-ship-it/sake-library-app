@@ -1,9 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { get, run, audit } from "@/lib/db";
 import { isAdmin } from "@/lib/auth";
 import { putImage, blobAvailable } from "@/lib/blob";
 import { recordSoldoutEvent } from "@/lib/notify";
+import { snapSake, logSakeChange, type ChangeSource } from "@/lib/sake-log";
+import { afterSakeChange, afterContentChange } from "@/lib/sake-watch";
+
+// 見張り（内容の AI チェック）を、保存のあとに動かすことがある（after）。保存の返事は、それを待たない
+export const maxDuration = 300;
 
 const STATUSES = ["available", "low", "soldout"] as const;
 
@@ -17,9 +22,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const exists = await get<{ id: number; status: string }>("SELECT id, status FROM sakes WHERE id = ?", [sakeId]);
   if (!exists) return NextResponse.json({ error: "not found" }, { status: 404 });
   const wasSoldout = exists.status === "soldout";
+  const before = await snapSake(sakeId); // 見張りの記録（前）。失敗しても null で、操作は止めない
   let becameSoldout = false; // このリクエストで 提供中→売切 になったら true（最後に1回だけ通知）
 
   const b = (await req.json()) as {
+    source?: string; // どこから押したか（見張りの記録。売切・削除の一覧から戻した＝"archive_page"）
     status?: string;
     archived?: boolean;
     photo_base64?: string;
@@ -178,6 +185,20 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
   // 提供中→売切 になった時だけ売切イベントを記録（soldout_at 設定後に呼ぶ。LINEは送らず夜の日報がまとめる）
   if (becameSoldout) await recordSoldoutEvent(sakeId);
+  // 見張り: 変更を記録し（だれ・どこから・前と後）、おかしい売切・内容の間違いを、返事のあとで調べる（失敗しても保存は済んでいる）
+  const source: ChangeSource =
+    b.source === "archive_page" ? "archive_page"
+    : b.details ? "edit"
+    : b.archived === true ? "archive"
+    : b.archived === false ? "restore"
+    : b.stock !== undefined ? "board_stock"
+    : "board_status";
+  const rec = await logSakeChange(before, sakeId, { source });
+  const contentChanged = !!b.details || !!b.photo_base64;
+  after(async () => {
+    await afterSakeChange(rec);
+    if (contentChanged) await afterContentChange(sakeId, b.photo_base64 ? "photo" : "edit");
+  });
   // 客向けページ（キャッシュ）を即時更新
   revalidatePath("/");
   revalidatePath(`/sake/${sakeId}`);

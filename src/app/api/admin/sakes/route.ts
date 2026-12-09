@@ -1,10 +1,15 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
+import { startBottle } from "@/lib/sake-log";
+import { afterContentChange } from "@/lib/sake-watch";
 import { revalidatePath } from "next/cache";
 import { all, get, run, audit, SAKE_COLUMNS, type SakeRow } from "@/lib/db";
 import { isAdmin } from "@/lib/auth";
 import { toSake } from "@/lib/types";
 import { createSakeProduct, smaregiConfigured } from "@/lib/smaregi";
 import { putImage, blobAvailable } from "@/lib/blob";
+
+// 新しく登録したお酒の内容チェック（見張り）を、返事のあとで動かすことがある
+export const maxDuration = 300;
 
 export async function GET() {
   if (!(await isAdmin())) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -77,6 +82,12 @@ export async function POST(req: NextRequest) {
     ]
   );
   await audit("sake.create", { id: lastInsertRowid, brand });
+  // 見張り: 瓶の始まり（杯数はここから）・内容のチェック（返事のあとで。AI を使うかは見張りの設定しだい）
+  if (lastInsertRowid) {
+    const newId = lastInsertRowid;
+    await startBottle(newId);
+    after(() => afterContentChange(newId, "create"));
+  }
 
   // 画像をCDN(Blob)へ。失敗してもDBのBLOBで配信できるので登録は成功扱い。
   if (photo && lastInsertRowid && blobAvailable()) {

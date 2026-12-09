@@ -1,6 +1,9 @@
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { run } from "./db";
 import { recordSoldoutEvent } from "./notify";
+import { snapSake, logSakeChange, type ChangeRecord } from "./sake-log";
+import { afterSakeChange, afterOrder } from "./sake-watch";
 
 // ============================================================================
 // 注文→残数の自動減算と自動売切（残数を「意図して」管理している銘柄のみ）。
@@ -15,12 +18,19 @@ import { recordSoldoutEvent } from "./notify";
 
 export type ConsumeItem = { sakeId: number; cups: number };
 
-export async function consumeSakeStock(ordered: ConsumeItem[]): Promise<{ changed: number[]; soldout: number[] }> {
+// via = どこの注文か（"mo" = MO ／ "app" = 酒コレ）。見張りの記録に使う
+export async function consumeSakeStock(
+  ordered: ConsumeItem[],
+  via: { from: "mo" | "app"; table?: string; orderRef?: string } = { from: "app" }
+): Promise<{ changed: number[]; soldout: number[] }> {
   const changed: number[] = [];
   const soldout: number[] = [];
+  const recs: (ChangeRecord | null)[] = [];
+  const atMs = Date.now();
   for (const o of ordered) {
     const cups = Math.max(0, Math.floor(Number(o.cups) || 0));
     if (!o.sakeId || cups <= 0) continue;
+    const before = await snapSake(o.sakeId); // 見張りの記録（前）。失敗しても null で、注文は止めない
     try {
       // 最初の注文＝瓶を開けた合図。生酒など鮮度クロックの起点を記録（未開栓のときだけ）
       await run(
@@ -46,6 +56,18 @@ export async function consumeSakeStock(ordered: ConsumeItem[]): Promise<{ change
     } catch {
       // 在庫更新の失敗で注文自体は止めない
     }
+    // 見張り: 残数が変わった・売切になった記録（だれ＝お客様・どこから＝注文）
+    recs.push(await logSakeChange(before, o.sakeId, { source: "order", who: via.from === "mo" ? "お客様（MO）" : "お客様（酒コレ）", detail: { table: via.table || "", ref: via.orderRef || "", cups }, atMs }));
+  }
+  // 見張り: おかしい売切（注文で残数 0）・1 回で 10 杯以上・瓶の量より多く出ている、を返事のあとで調べる（注文の返事は待たせない）
+  try {
+    const items = ordered.map((o) => ({ sakeId: o.sakeId, cups: Math.max(0, Math.floor(Number(o.cups) || 0)) })).filter((o) => o.sakeId && o.cups > 0);
+    after(async () => {
+      for (const r of recs) await afterSakeChange(r);
+      await afterOrder(items, via);
+    });
+  } catch {
+    /* リクエストの外（テストなど）で呼ばれた＝見張りは飛ばす */
   }
   if (changed.length) {
     revalidatePath("/");

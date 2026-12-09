@@ -104,7 +104,7 @@ export async function POST(req: NextRequest) {
     unresolved: unknown.length,
   });
 
-  const result = await consumeSakeStock(ordered);
+  const result = await consumeSakeStock(ordered, { from: "mo", table, orderRef: extRef });
 
   const after = ordered.length
     ? await all<SakeRow>(

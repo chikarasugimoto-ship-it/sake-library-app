@@ -1,9 +1,15 @@
 {
-  "regions": ["hnd1"],
+  "regions": [
+    "hnd1"
+  ],
   "crons": [
     {
       "path": "/api/cron/daily-brief",
       "schedule": "30 13 * * *"
+    },
+    {
+      "path": "/api/cron/watch",
+      "schedule": "0 1 * * *"
     }
   ]
 }

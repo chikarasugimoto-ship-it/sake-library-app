@@ -87,3 +87,21 @@ export async function cupsSince(sakeId: number, sinceTs: string): Promise<number
   }
   return n;
 }
+
+// 「この瓶」で出た杯数（瓶の始まり＝ミリ秒から。始まりが無いお酒は全期間）を、まとめて数える（見張り用。注文の記録を 1 回だけ読む）
+export async function cupsSinceMany(starts: Map<number, number | null>): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  for (const id of starts.keys()) out.set(id, 0);
+  if (!starts.size) return out;
+  const logs = await orderLogs();
+  for (const l of logs) {
+    const ts = parseTs(l.created_at);
+    eachItem(l, (id, qty) => {
+      if (!starts.has(id)) return;
+      const since = starts.get(id);
+      if (since != null && ts != null && ts < since) return;
+      out.set(id, (out.get(id) ?? 0) + qty);
+    });
+  }
+  return out;
+}

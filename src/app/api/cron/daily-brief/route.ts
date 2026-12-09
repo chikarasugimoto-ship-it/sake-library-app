@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
 import { buildDailyBrief, markBriefSent } from "@/lib/brief";
 import { notifyOffice, notifyConfigured } from "@/lib/notify";
+import { markBriefed } from "@/lib/watch-line";
 
 export const dynamic = "force-dynamic";
 
@@ -42,6 +43,9 @@ export async function GET(req: NextRequest) {
 
   const sent = await notifyOffice(brief.text);
   // 送信に成功した時だけ「送信済み」を記録＝失敗した日のイベントは翌日の日報で再度拾われる
-  if (sent) await markBriefSent(brief.keys, true);
+  if (sent) {
+    await markBriefSent(brief.keys, true);
+    await markBriefed(brief.watchLineIds); // 見張りの、送れなかった LINE を、日報で送り直した
+  }
   return NextResponse.json({ ok: sent, sent, events: brief.events, sections: brief.sections }, { status: sent ? 200 : 502 });
 }
