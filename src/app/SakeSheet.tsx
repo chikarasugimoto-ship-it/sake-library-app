@@ -8,6 +8,9 @@ import { T } from "@/components/T";
 import { GlassPrice } from "@/components/GlassPrice";
 import { useCart, currentTable, orderingUiEnabled } from "@/lib/cart";
 
+// 紹介文は文ごとに改行（2026-12-09 オーナー「改行して見やすく」）
+const brLines = (t: string) => t.replace(/。(?=\S)/g, "。\n").replace(/([.!?]) (?=[A-Z])/g, "$1\n");
+
 // 銘柄の詳細シート（旧 /sake/[id] ページの中身を、一覧の上に重ねるシートにしたもの・2026-10-01）。
 // 味わいチャート・特定名称のやさしい説明・ペアリング・紹介文・注文ボタン。酒神や図鑑の要素は無い。
 
@@ -139,7 +142,7 @@ export function SakeSheet({ sake: s, onClose }: { sake: Sake | null; onClose: ()
           {s.description && (
             <section className="mt-7">
               <h3 className="text-[11px] font-bold tracking-[0.16em] text-ink-soft"><T ja="この一本について" en="About this sake" /></h3>
-              <p className="mt-3 text-[13.5px] leading-[1.9] text-[#3c3f44]"><T ja={s.description} en={s.en?.description || s.description} /></p>
+              <p className="mt-3 whitespace-pre-line text-[13.5px] leading-[1.9] text-[#3c3f44]"><T ja={brLines(s.description)} en={brLines(s.en?.description || s.description)} /></p>
             </section>
           )}
 
