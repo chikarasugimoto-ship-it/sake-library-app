@@ -58,7 +58,8 @@ export function Library({ sakes, today, recommendIds }: { sakes: Sake[]; today: 
 
   const visible = useMemo(() => {
     // 売り切れは「注文」一覧に出さない（頼めないものは並べない）
-    const live = sakes.filter((s) => s.status !== "soldout");
+    // 値段の高い順（2026-12-09 オーナー指示）。同じ値段は店の並びのまま。値段の無い銘柄は最後
+    const live = sakes.filter((s) => s.status !== "soldout").sort((a, b) => (b.price ?? -1) - (a.price ?? -1));
     if (filter === "すべて") return live;
     if (filter === "季節限定") return live.filter((s) => s.seasonLabel);
     if (filter === "プレミアム") return live.filter((s) => s.isPremium);
