@@ -5,6 +5,7 @@ import { type Sake, photoUrl } from "@/lib/types";
 import { BottleArt } from "@/components/BottleArt";
 import { SizePicker } from "@/components/SizePicker";
 import { T } from "@/components/T";
+import { GlassPrice } from "@/components/GlassPrice";
 import { useCart, currentTable, orderingUiEnabled } from "@/lib/cart";
 
 // 銘柄の詳細シート（旧 /sake/[id] ページの中身を、一覧の上に重ねるシートにしたもの・2026-10-01）。
@@ -81,11 +82,7 @@ export function SakeSheet({ sake: s, onClose }: { sake: Sake | null; onClose: ()
             </p>
           )}
           <div className="mt-3 flex flex-wrap items-baseline gap-2">
-            {s.price != null && (
-              <p className="text-xl font-bold">
-                ¥{s.price.toLocaleString()} <span className="text-xs font-normal text-ink-soft">/ <T ja={`グラス(${s.volume || "90ml"})`} en={`glass (${s.volume || "90ml"})`} /></span>
-              </p>
-            )}
+            {s.price != null && <GlassPrice price={s.price} volume={s.volume} large />}
             {s.isPremium && (
               <span className="rounded-full bg-gilt-bg px-2.5 py-1 text-[11px] font-semibold text-gilt"><T ja="◆ プレミアム" en="◆ Premium" /></span>
             )}
