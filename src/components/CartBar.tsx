@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useCartPreview } from "@/lib/cart-preview";
 import { useCart, setQty, clearCart, currentTable, orderingUiEnabled, cartKey } from "@/lib/cart";
 import { normalizeSize, priceFor, sizeLabel } from "@/lib/sizes";
 import { Mascot } from "@/components/Mascot";
@@ -18,6 +19,7 @@ type Done = {
 // 2026-10-01: 図鑑登録・酒神のご開帳・ランク昇格の演出をやめ、注文後は「ありがとうございます」だけ出す。
 export function CartBar() {
   const { lines, count, total } = useCart();
+  useCartPreview(); // カートの中身を KM の先読みへ（2026-12-10）
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [msg, setMsg] = useState("");
