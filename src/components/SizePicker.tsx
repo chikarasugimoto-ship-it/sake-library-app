@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useCart, addToCart, setQty, cartKey, type CartSake } from "@/lib/cart";
 import { type SakeSize, priceFor, sizeLabel } from "@/lib/sizes";
@@ -27,6 +28,9 @@ export function SizePicker({
   onDone?: (count: number) => void;
 }) {
   const { lines } = useCart();
+  // 数を選ばずに「OK」を押したときの案内（2026-12-10 オーナー指示「日本酒の注文個数設定しないと注文できないようにしてほしい」）
+  const [needQty, setNeedQty] = useState(false);
+  useEffect(() => { if (!open) setNeedQty(false); }, [open]);
   if (!open) return null;
 
   const sizes: SakeSize[] = kanOk ? ["glass", "go", "kan"] : ["glass", "go"];
@@ -40,6 +44,7 @@ export function SizePicker({
   const add = (e: React.MouseEvent, size: SakeSize) => {
     stop(e);
     haptic(14);
+    setNeedQty(false);
     addToCart({ ...sake, size });
   };
   const dec = (e: React.MouseEvent, size: SakeSize) => {
@@ -123,15 +128,28 @@ export function SizePicker({
           })}
         </div>
 
+        {/* 数が 0 のあいだは進めない（2026-12-10 オーナー指示）。押したら、＋を押すよう案内する（押せないボタンは、なぜ押せないかが分からないため） */}
+        {needQty && total === 0 && (
+          <p role="alert" data-need-qty className="mt-3 rounded-lg bg-[#fbeceb] px-3 py-2 text-center text-[12.5px] font-bold text-[#b3261e]">
+            <T ja="サイズの「＋」を押して、数をお選びください" en="Tap ＋ to choose how many" />
+          </p>
+        )}
         <button
           onClick={(e) => {
             stop(e);
+            if (total === 0) {
+              haptic(30);
+              setNeedQty(true);
+              return;
+            }
             if (onDone) onDone(total);
             else onClose();
           }}
-          className="mt-4 w-full rounded-full bg-moss-deep py-3.5 text-[14px] font-bold text-white active:scale-[0.99]"
+          aria-disabled={total === 0}
+          data-sizepicker-ok
+          className={`mt-4 w-full rounded-full py-3.5 text-[14px] font-bold active:scale-[0.99] ${total === 0 ? "bg-hairline text-ink-soft" : "bg-moss-deep text-white"}`}
         >
-          <T ja="OK（カートへ）" en="Done" />
+          {total === 0 ? <T ja="数を選んでください" en="Choose how many" /> : <T ja={`OK（カートへ・${total}点）`} en={`Done (${total})`} />}
         </button>
       </div>
     </div>,
